@@ -112,9 +112,13 @@ test('/play needs a voice channel; then joins, plays and queues', async () => {
   assert.equal(ytdlp.streams[0].killed, true);
   assert.equal(ytdlp.streams[1].url, 'https://yt/song b');
   await flush();
-  assert.equal(sent[0].deleted, true, 'the old "Now playing" message is removed');
+  assert.equal(sent[0].deleted, false, 'the old "Now playing" picture stays');
+  assert.deepEqual(sent[0].edits.at(-1), { components: [] }, 'but without buttons');
   assert.equal(JSON.parse(sent[1].p.files[0].attachment).title, 'song b');
   assert.match(text(await run('stop')), /stopped the music/);
+  await flush();
+  assert.equal(sent[1].deleted, false, 'after stop the last picture stays too');
+  assert.deepEqual(sent[1].edits.at(-1), { components: [] });
   assert.equal(voice.joins[0].destroyed, true);
   assert.equal(music.queue.length, 0);
 });

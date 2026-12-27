@@ -410,11 +410,11 @@ export class Music {
     this.textChannel?.send({ content, allowedMentions: { users: [] } }).catch(() => {});
   }
 
-  /** One "Now playing" picture with buttons; the old one is removed when the next song starts. */
+  /** A "Now playing" picture with buttons for each song. The old ones stay in the chat, only without buttons. */
   async #post(track) {
     const old = this.nowMessage;
     this.nowMessage = null;
-    old?.delete().catch(() => {});
+    old?.edit({ components: [] }).catch(() => {});
     if (!track || !this.textChannel) return;
     const view = await this.#nowView({ picture: true });
     if (this.current?.track.url !== track.url) return; // skipped while the picture was drawn
