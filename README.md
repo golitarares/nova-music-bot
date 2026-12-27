@@ -2,11 +2,27 @@
 
 Bot de muzică pentru Discord care rulează pe un telefon Android vechi (Termux). Fără abonament și fără limite.
 
+### ➕ [Adaugă botul pe server](https://discord.com/oauth2/authorize?client_id=1586754875918917855&scope=bot+applications.commands&permissions=3230720)
+
+## Comenzi
+
+| Comandă | Ce face |
+|---|---|
+| `/play song:<nume sau link>` | pune o melodie: nume, YouTube, playlist YouTube, Spotify (melodie, album, playlist), SoundCloud sau radio online. Dacă deja cântă ceva, o pune în coadă |
+| `/skip` | sare la melodia următoare |
+| `/pause` | pune pauză |
+| `/resume` | pornește din nou după pauză |
+| `/stop` | oprește muzica, golește coada și iese de pe canal |
+| `/queue` | arată ce cântă acum și ce urmează |
+| `/volume percent:<1-200>` | schimbă volumul pe loc (100 = normal) |
+| `/repara` | doar proprietarul serverului: actualizează programul de muzică când melodiile nu mai merg |
+
+Butoanele de sub mesajul cu melodia: ⏯ pauză / pornire, ⏭ skip, ⏹ stop, 📜 coada.
+Skip, pauză, stop și volumul le poate folosi doar cine e pe același canal de voce cu botul.
+
 ## Ce face
 
-- **Comenzi:** `/play` cu numele melodiei sau un link (YouTube, playlist YouTube, Spotify: melodie, album sau playlist, SoundCloud, radio online), `/skip`, `/pause`, `/resume`, `/stop`, `/queue` și `/volume` (1-200, se schimbă pe loc).
-- **Mesajul cu melodia** are butoane ⏯ ⏭ ⏹ 📜. Când începe următoarea melodie, mesajul vechi se șterge.
-- Skip, pauză și stop le poate da doar cine e pe canalul botului. Botul iese după un minut dacă rămâne singur și după 5 minute fără melodii.
+- Când începe următoarea melodie, mesajul vechi cu butoane se șterge. Botul iese după un minut dacă rămâne singur și după 5 minute fără melodii.
 - **Se repară singur:** botul ține `yt-dlp` (programul care ia melodiile) în `data/yt-dlp` și îl actualizează la pornire, în fiecare dimineață la 4 și imediat ce o melodie nu pornește (apoi o încearcă din nou). Când apare mesajul ❌, proprietarul serverului poate da `/repara`.
 - Spotify nu lasă alte programe să-i redea melodiile: botul citește numele melodiei și o redă de pe YouTube, ca toți boții de muzică.
 
@@ -28,7 +44,7 @@ npm run setup
 sh start.sh
 ```
 
-`npm run setup` cere tokenul și afișează linkul de invitație. Deschide-l și adaugă botul pe server. La prima pornire botul descarcă singur `yt-dlp` (~3 MB) și scrie **„Muzica e gata.”**
+`npm run setup` cere tokenul și afișează linkul de invitație (pentru botul tău; linkul de sus e pentru NovaTest). Deschide-l și adaugă botul pe server. La prima pornire botul descarcă singur `yt-dlp` (~3 MB) și scrie **„Muzica e gata.”**
 
 ## 3. Să meargă non-stop
 
