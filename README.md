@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/banner.jpg" alt="Nova Music" width="100%"></p>
+
 # Nova Music Bot
 
 Bot de muzică pentru Discord care rulează pe un telefon Android vechi (Termux). Fără abonament și fără limite.
