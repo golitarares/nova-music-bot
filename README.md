@@ -44,7 +44,7 @@ npm run setup
 sh start.sh
 ```
 
-`npm run setup` cere tokenul și afișează linkul de invitație (pentru botul tău; linkul de sus e pentru NovaTest). Deschide-l și adaugă botul pe server. La prima pornire botul descarcă singur `yt-dlp` (~3 MB) și scrie **„Muzica e gata.”**
+`npm run setup` cere tokenul și afișează linkul de invitație (pentru botul tău; linkul de sus e pentru NovaMusic). Deschide-l și adaugă botul pe server. La prima pornire botul descarcă singur `yt-dlp` (~3 MB) și scrie **„Muzica e gata.”**
 
 ## 3. Să meargă non-stop
 
