@@ -282,3 +282,26 @@ test('the next song gets its sound link while one plays; a dead link goes on thr
   assert.equal(ytdlp.updates, 0, 'no update for a dead link');
   music.leave();
 });
+
+test('text answers are deleted 10 minutes after the bot left; the song pictures stay', async (t) => {
+  const { music, sent, inter } = setup();
+  const deleted = [];
+  music.client.channels = { cache: new Map([['T', { messages: { delete: async (id) => deleted.push(id) } }]]) };
+  let n = 0;
+  const ask = async (name, opts) => {
+    const i = inter(name, opts);
+    i.reply = async () => ({ resource: { message: { id: `r${++n}`, channelId: 'T' } } });
+    i.editReply = async () => ({ id: `e${++n}`, channelId: 'T' });
+    await music.command(i);
+  };
+  await ask('play', { opts: { song: 'x' } });
+  await ask('skip');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  await ask('stop');
+  assert.deepEqual(deleted, []);
+  t.mock.timers.tick(9 * 60_000);
+  assert.deepEqual(deleted, []);
+  t.mock.timers.tick(61_000);
+  assert.deepEqual(deleted.sort(), ['e1', 'r2', 'r3']);
+  assert.ok(sent.every((m) => !m.deleted), 'pictures are not deleted');
+});

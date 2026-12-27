@@ -1,11 +1,13 @@
 // Music: /play and the rest. One voice channel at a time (one server).
 // When a song does not start, yt-dlp is updated by itself and the song is tried again; /repara does it by hand.
 import * as discordVoice from '@discordjs/voice';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { loadThumb, renderCard } from './card.js';
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Events, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 
 const ALONE_MS = 60_000; // leave a minute after everyone left the channel
 const IDLE_MS = 5 * 60_000; // leave 5 minutes after the queue ended
+const CLEAN_MS = 10 * 60_000; // text messages go 10 minutes after the bot left the voice channel
 const RETRY_UPDATE_MS = 30 * 60_000; // a failed song updates yt-dlp at most every 30 minutes
 const UPDATE_HOUR = 4; // daily update at 4 in the morning (phone time)
 
@@ -57,6 +59,33 @@ export class MusicHub {
     this.problem = 'the music player is still starting, try again in a minute';
     this.updatedDay = null;
     this.timer = null;
+  }
+
+  /** The messages still to delete are kept in a file, so a restart does not forget them. */
+  save() {
+    if (!this.opts.cleanupFile) return;
+    const all = [...this.players.values()].flatMap((m) => m.chatter);
+    try {
+      writeFileSync(this.opts.cleanupFile, JSON.stringify(all));
+    } catch {}
+  }
+
+  remove(list) {
+    for (const { channelId, id } of list) {
+      this.client.channels.cache.get(channelId)?.messages.delete(id).catch(() => {});
+    }
+  }
+
+  /** After a restart the bot is out of every voice channel: what was left from before goes now. */
+  cleanLeftovers() {
+    const file = this.opts.cleanupFile;
+    if (!file || !existsSync(file)) return;
+    let list = [];
+    try {
+      list = JSON.parse(readFileSync(file, 'utf8'));
+    } catch {}
+    rmSync(file, { force: true });
+    if (Array.isArray(list)) this.remove(list);
   }
 
   forGuild(guildId) {
@@ -138,6 +167,8 @@ export class Music {
     this.playId = 0;
     this.aloneTimer = null;
     this.idleTimer = null;
+    this.cleanTimer = null;
+    this.chatter = []; // text messages to delete later: { channelId, id }
   }
 
   get problem() {
@@ -162,11 +193,11 @@ export class Music {
     if (name === 'queue') return i.reply({ ...this.queueView(), flags: MessageFlags.Ephemeral });
     const blocked = this.#notWithMe(i.member);
     if (blocked) return i.reply({ content: blocked, flags: MessageFlags.Ephemeral });
-    if (name === 'skip') return i.reply(this.skip(i.user.id));
-    if (name === 'pause') return i.reply(this.pause(true));
-    if (name === 'resume') return i.reply(this.pause(false));
-    if (name === 'stop') return i.reply(this.stopAll(i.user.id));
-    if (name === 'volume') return i.reply(this.setVolume(i.options.getInteger('percent', true)));
+    if (name === 'skip') return this.#answer(i, this.skip(i.user.id));
+    if (name === 'pause') return this.#answer(i, this.pause(true));
+    if (name === 'resume') return this.#answer(i, this.pause(false));
+    if (name === 'stop') return this.#answer(i, this.stopAll(i.user.id));
+    if (name === 'volume') return this.#answer(i, this.setVolume(i.options.getInteger('percent', true)));
   }
 
   async button(i) {
@@ -179,8 +210,8 @@ export class Music {
       this.pause(!paused, { edit: false });
       return i.update({ components: [this.#buttons()] });
     }
-    if (action === 'skip') return i.reply(this.skip(i.user.id));
-    if (action === 'stop') return i.reply(this.stopAll(i.user.id));
+    if (action === 'skip') return this.#answer(i, this.skip(i.user.id));
+    if (action === 'stop') return this.#answer(i, this.stopAll(i.user.id));
   }
 
   /** Skip, pause and stop only for people in the bot's voice channel. */
@@ -209,7 +240,7 @@ export class Music {
       await this.autoUpdate('după o căutare eșuată');
       found = await this.ytdlp.resolve(query);
     }
-    if (!found.tracks.length) return i.editReply(`❌ Nothing found for **${clean(query)}**.${found.error ? `\n-# ${clean(found.error, 200)}` : ''}`);
+    if (!found.tracks.length) return this.#remember(await i.editReply(`❌ Nothing found for **${clean(query)}**.${found.error ? `\n-# ${clean(found.error, 200)}` : ''}`));
     const byName = i.member?.displayName ?? i.user.globalName ?? i.user.username;
     const tracks = found.tracks.map((t) => ({ ...t, by: i.user.id, byName }));
     this.queue.push(...tracks);
@@ -217,12 +248,15 @@ export class Music {
     const wasPlaying = Boolean(this.current || this.loading);
     if (!this.connection || this.connection.joinConfig.channelId !== channel.id) this.#join(channel);
     clearTimeout(this.idleTimer);
+    clearTimeout(this.cleanTimer);
     if (!wasPlaying) this.#next();
     else this.#prefetch();
     const first = tracks[0];
-    if (found.playlist) await i.editReply(`📃 Added **${tracks.length}** songs from **${clean(found.playlist)}**.`);
-    else if (wasPlaying) await i.editReply(`➕ Added **${clean(first.title)}** \`${len(first)}\` · #${this.queue.length} in the queue.`);
-    else await i.editReply(`▶️ Starting **${clean(first.title)}** \`${len(first)}\`.`);
+    let text;
+    if (found.playlist) text = `📃 Added **${tracks.length}** songs from **${clean(found.playlist)}**.`;
+    else if (wasPlaying) text = `➕ Added **${clean(first.title)}** \`${len(first)}\` · #${this.queue.length} in the queue.`;
+    else text = `▶️ Starting **${clean(first.title)}** \`${len(first)}\`.`;
+    this.#remember(await i.editReply(text));
   }
 
   async #repair(i) {
@@ -388,6 +422,9 @@ export class Music {
     this.connection?.destroy();
     this.connection = null;
     if (cur) this.#post(null);
+    clearTimeout(this.cleanTimer);
+    this.cleanTimer = setTimeout(() => this.#cleanUp(), CLEAN_MS);
+    this.cleanTimer.unref?.();
   }
 
   /** Leaves a minute after the last person left the channel (and comes back with the next /play). */
@@ -407,7 +444,30 @@ export class Music {
   // ---------- messages ----------
 
   #say(content) {
-    this.textChannel?.send({ content, allowedMentions: { users: [] } }).catch(() => {});
+    this.textChannel
+      ?.send({ content, allowedMentions: { users: [] } })
+      .then((m) => this.#remember(m))
+      .catch(() => {});
+  }
+
+  /** A public answer is remembered, so it can be removed later; a private one just goes. */
+  async #answer(i, payload) {
+    if (payload.flags) return i.reply(payload);
+    const res = await i.reply({ ...payload, withResponse: true });
+    this.#remember(res?.resource?.message);
+  }
+
+  /** Text messages (not the song pictures) are deleted 10 minutes after the bot leaves the voice channel. */
+  #remember(msg) {
+    if (!msg?.id || !msg.channelId) return;
+    this.chatter.push({ channelId: msg.channelId, id: msg.id });
+    this.hub.save();
+  }
+
+  #cleanUp() {
+    const list = this.chatter.splice(0);
+    this.hub.save();
+    this.hub.remove(list);
   }
 
   /** A "Now playing" picture with buttons for each song. The old ones stay in the chat, only without buttons. */

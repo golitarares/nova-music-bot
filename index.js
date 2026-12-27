@@ -68,7 +68,7 @@ lockOrExit();
 // Music needs no privileged intents: no switch to turn on in the Developer Portal.
 const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates] });
 const ytdlp = new YtDlp(here('./data/yt-dlp'), { python: config.python, ffmpeg: config.ffmpeg });
-const music = new MusicHub(client, config, ytdlp, { log });
+const music = new MusicHub(client, config, ytdlp, { log, cleanupFile: here('./data/cleanup.json') });
 // Works on every server it is on (or only on guildId, if set); each server has its own queue and volume.
 const allowed = (id) => !config.guildId || id === config.guildId;
 
@@ -80,6 +80,7 @@ async function setUp(g) {
 
 client.once(Events.ClientReady, async () => {
   log(`Conectat ca ${client.user.tag}.`);
+  music.cleanLeftovers();
   if (!client.guilds.cache.size) log('Botul nu e pe niciun server încă. Invită-l cu linkul din  npm run invite');
   for (const g of client.guilds.cache.values()) await setUp(g);
 });
