@@ -1,0 +1,19 @@
+{
+  "name": "nova-music-bot",
+  "private": true,
+  "type": "module",
+  "description": "Discord music bot for a phone (Termux): YouTube, Spotify, SoundCloud and radio, with a self-updating yt-dlp",
+  "scripts": {
+    "start": "node index.js",
+    "setup": "node setup.js",
+    "invite": "node setup.js --invite",
+    "test": "MB_QUIET=1 node --test \"test/*.test.js\""
+  },
+  "dependencies": {
+    "@discordjs/voice": "^0.19.2",
+    "discord.js": "^14.29.0"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

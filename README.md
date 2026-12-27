@@ -1,1 +1,76 @@
-# nova-music-bot
+# Nova Music Bot
+
+Bot de muzică pentru Discord care rulează pe un telefon Android vechi (Termux). Fără abonament și fără limite.
+
+## Ce face
+
+- **Comenzi:** `/play` cu numele melodiei sau un link (YouTube, playlist YouTube, Spotify: melodie, album sau playlist, SoundCloud, radio online), `/skip`, `/pause`, `/resume`, `/stop`, `/queue` și `/volume` (1-200, se schimbă pe loc).
+- **Mesajul cu melodia** are butoane ⏯ ⏭ ⏹ 📜. Când începe următoarea melodie, mesajul vechi se șterge.
+- Skip, pauză și stop le poate da doar cine e pe canalul botului. Botul iese după un minut dacă rămâne singur și după 5 minute fără melodii.
+- **Se repară singur:** botul ține `yt-dlp` (programul care ia melodiile) în `data/yt-dlp` și îl actualizează la pornire, în fiecare dimineață la 4 și imediat ce o melodie nu pornește (apoi o încearcă din nou). Când apare mesajul ❌, proprietarul serverului poate da `/repara`.
+- Spotify nu lasă alte programe să-i redea melodiile: botul citește numele melodiei și o redă de pe YouTube, ca toți boții de muzică.
+
+## 1. Creează botul în Discord (o singură dată)
+
+1. [discord.com/developers/applications](https://discord.com/developers/applications) → **New Application** → un nume.
+2. **Bot** → **Reset Token** → copiază tokenul. Nu-l da nimănui.
+
+Nu trebuie pornit niciun „Intent”: botul de muzică nu citește mesaje.
+
+## 2. Pornește botul pe telefon (Termux)
+
+Termux îl iei de pe F-Droid sau de pe [GitHub](https://github.com/termux/termux-app/releases) (`arm64-v8a.apk`), nu din Google Play. Apoi:
+
+```sh
+pkg update && pkg upgrade -y && pkg install -y nodejs-lts git python ffmpeg
+cd ~ && git clone https://github.com/golitarares/nova-music-bot && cd nova-music-bot && npm install
+npm run setup
+sh start.sh
+```
+
+`npm run setup` cere tokenul și afișează linkul de invitație. Deschide-l și adaugă botul pe server. La prima pornire botul descarcă singur `yt-dlp` (~3 MB) și scrie **„Muzica e gata.”**
+
+## 3. Să meargă non-stop
+
+1. Instalează **Termux:Boot** din același loc din care ai luat Termux și deschide-l o dată.
+2. `sh install-boot.sh`
+3. Setări Android → Baterie → Termux și Termux:Boot fără restricții. Ține telefonul la încărcător.
+
+Pe același telefon poate rula și NovaBot (topul): fiecare bot are folderul și scriptul de pornire lui.
+
+## Actualizare
+
+Oprește botul (Ctrl+C), apoi:
+
+```sh
+cd ~/nova-music-bot && git pull && npm install && sh start.sh
+```
+
+## Setări (`config.json`)
+
+| Cheie | Ce face | Implicit |
+|---|---|---|
+| `token` | tokenul botului (pus de `npm run setup`) | — |
+| `guildId` | ID-ul serverului; gol = primul server pe care e botul | gol |
+| `ownerId` | cine poate folosi `/repara`; gol = proprietarul serverului | gol |
+| `volume` | volumul la pornire, 1-200 | `80` |
+
+După o schimbare, repornește botul.
+
+## Probleme frecvente
+
+| Mesaj | Ce faci |
+|---|---|
+| `CANNOT LINK EXECUTABLE "node"` | `pkg upgrade -y`, apoi din nou comanda care a dat eroarea |
+| `python is missing` / `ffmpeg is missing` | `pkg install python ffmpeg`, apoi `/repara` |
+| `/play` zice că nu poate intra pe canal | rolul botului are nevoie de **Connect** și **Speak** pe canalul de voce |
+| ❌ la melodii și după `/repara` | YouTube a schimbat ceva nou; reparația vine de obicei în câteva ore (cel mult 1-2 zile). Botul verifică singur în fiecare dimineață |
+| `Tokenul nu e bun` | Developer Portal → Bot → Reset Token, apoi `npm run setup` |
+
+## Pentru dezvoltare
+
+```sh
+npm install && npm test
+```
+
+Node 22.13+, discord.js 14, @discordjs/voice; `yt-dlp` (Python) și `ffmpeg` pentru sunet.
