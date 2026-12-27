@@ -1,6 +1,7 @@
 // Music: /play and the rest. One voice channel at a time (one server).
 // When a song does not start, yt-dlp is updated by itself and the song is tried again; /repara does it by hand.
 import * as discordVoice from '@discordjs/voice';
+import { loadThumb, renderCard } from './card.js';
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Events, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 
 const ALONE_MS = 60_000; // leave a minute after everyone left the channel
@@ -176,7 +177,7 @@ export class Music {
     if (action === 'pause') {
       const paused = this.player?.state.status === this.voice.AudioPlayerStatus.Paused;
       this.pause(!paused, { edit: false });
-      return i.update(this.#nowView());
+      return i.update({ components: [this.#buttons()] });
     }
     if (action === 'skip') return i.reply(this.skip(i.user.id));
     if (action === 'stop') return i.reply(this.stopAll(i.user.id));
@@ -209,7 +210,8 @@ export class Music {
       found = await this.ytdlp.resolve(query);
     }
     if (!found.tracks.length) return i.editReply(`❌ Nothing found for **${clean(query)}**.${found.error ? `\n-# ${clean(found.error, 200)}` : ''}`);
-    const tracks = found.tracks.map((t) => ({ ...t, by: i.user.id }));
+    const byName = i.member?.displayName ?? i.user.globalName ?? i.user.username;
+    const tracks = found.tracks.map((t) => ({ ...t, by: i.user.id, byName }));
     this.queue.push(...tracks);
     this.textChannel = i.channel ?? this.textChannel;
     const wasPlaying = Boolean(this.current || this.loading);
@@ -369,7 +371,7 @@ export class Music {
       this.queue.unshift({ ...cur.track, seek: at });
       this.player.stop(true);
     }
-    this.#refresh();
+    this.#refresh({ picture: true });
     return { content: `🔊 Volume: **${percent}%**` };
   }
 
@@ -408,36 +410,51 @@ export class Music {
     this.textChannel?.send({ content, allowedMentions: { users: [] } }).catch(() => {});
   }
 
-  /** One "Now playing" message with buttons; the old one is removed when the next song starts. */
-  #post(track) {
+  /** One "Now playing" picture with buttons; the old one is removed when the next song starts. */
+  async #post(track) {
     const old = this.nowMessage;
     this.nowMessage = null;
     old?.delete().catch(() => {});
     if (!track || !this.textChannel) return;
+    const view = await this.#nowView({ picture: true });
+    if (this.current?.track.url !== track.url) return; // skipped while the picture was drawn
     this.textChannel
-      .send(this.#nowView())
-      .then((m) => (this.current?.track === track ? (this.nowMessage = m) : m.delete().catch(() => {})))
+      .send(view)
+      .then((m) => (this.current?.track.url === track.url ? (this.nowMessage = m) : m.delete().catch(() => {})))
       .catch((err) => this.log('Nu pot trimite mesajul cu melodia:', err?.message ?? err));
   }
 
-  #refresh() {
-    this.nowMessage?.edit(this.#nowView()).catch(() => {});
+  /** Pause changes only the button; the volume is on the picture, so it is drawn again. */
+  async #refresh({ picture = false } = {}) {
+    const msg = this.nowMessage;
+    if (!msg) return;
+    const view = await this.#nowView({ picture });
+    msg.edit(picture ? { ...view, attachments: [] } : { components: view.components }).catch(() => {});
   }
 
-  #nowView() {
-    const t = this.current?.track;
+  #buttons() {
     const paused = this.player?.state.status === this.voice.AudioPlayerStatus.Paused;
-    const next = this.queue.find((q) => !q.seek);
-    const text = t
-      ? `🎶 **Now playing:** ${clean(t.title, 120)} \`${len(t)}\`\n-# Requested by <@${t.by}> · volume ${this.volume}%${next ? ` · next: ${clean(next.title, 60)}` : ''}`
-      : '⏹️ Nothing is playing.';
-    const row = new ActionRowBuilder().addComponents(
+    return new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId('mu:pause').setEmoji(paused ? '▶️' : '⏸️').setStyle(ButtonStyle.Secondary),
       new ButtonBuilder().setCustomId('mu:skip').setEmoji('⏭️').setStyle(ButtonStyle.Secondary),
       new ButtonBuilder().setCustomId('mu:stop').setEmoji('⏹️').setStyle(ButtonStyle.Danger),
       new ButtonBuilder().setCustomId('mu:queue').setEmoji('📜').setLabel('Queue').setStyle(ButtonStyle.Secondary),
     );
-    return { content: text, components: t ? [row] : [], allowedMentions: { users: [] } };
+  }
+
+  async #nowView({ picture = false } = {}) {
+    const t = this.current?.track;
+    if (!t) return { content: '⏹️ Nothing is playing.', components: [] };
+    const components = [this.#buttons()];
+    if (!picture) return { components };
+    try {
+      const png = await (this.renderCard ?? renderCard)({ title: t.title, length: len(t), by: t.byName, volume: this.volume, thumb: await (this.loadThumb ?? loadThumb)(t.thumb) });
+      return { content: '', files: [{ attachment: png, name: 'now-playing.png' }], components };
+    } catch (err) {
+      // No picture (for example the canvas library is missing): the same as text.
+      this.log('Nu pot desena poza melodiei:', err?.message ?? err);
+      return { content: `🎶 **Now playing:** ${clean(t.title, 120)} \`${len(t)}\`\n-# Requested by <@${t.by}> · volume ${this.volume}%`, components, allowedMentions: { users: [] } };
+    }
   }
 
   queueView() {

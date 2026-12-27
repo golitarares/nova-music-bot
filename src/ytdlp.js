@@ -127,6 +127,7 @@ export class YtDlp {
     const t = toTrack(e);
     track.direct = t.direct;
     track.duration ??= t.duration;
+    track.thumb ??= t.thumb;
     if (track.url.startsWith('ytsearch')) track.url = t.url; // Spotify songs: remember the YouTube video found
     return track;
   }
@@ -219,7 +220,16 @@ function toTrack(e) {
     duration: Number.isFinite(e.duration) ? Math.round(e.duration) : null,
     live: e.is_live === true || e.live_status === 'is_live',
     direct: playable ? { url: e.url, headers: e.http_headers ?? {}, at: Date.now() } : null,
+    thumb: thumbOf(e),
   };
+}
+
+/** The song's picture: YouTube's small 16:9 one when it is a YouTube video. */
+function thumbOf(e) {
+  const yt = /youtube/i.test(e.ie_key ?? e.extractor ?? '') || /youtu\.?be/i.test(e.webpage_url ?? e.url ?? '');
+  if (yt && /^[\w-]{11}$/.test(e.id ?? '')) return `https://i.ytimg.com/vi/${e.id}/mqdefault.jpg`;
+  const list = Array.isArray(e.thumbnails) ? e.thumbnails.filter((t) => t?.url) : [];
+  return e.thumbnail || list.at(-1)?.url || null;
 }
 
 /** The last "ERROR:" line from yt-dlp, shortened for a Discord message. */

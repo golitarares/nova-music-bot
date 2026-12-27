@@ -64,6 +64,8 @@ function setup(songs) {
   const client = Object.assign(new EventEmitter(), { user: { id: 'BOT' } });
   const music = new Music(client, {}, ytdlp, { voice, log: () => {} });
   music.problem = null;
+  music.renderCard = async (song) => Buffer.from(JSON.stringify(song));
+  music.loadThumb = async () => null;
   const vc = { id: 'VC', guild: { id: 'G', voiceAdapterCreator: () => {} }, permissionsFor: () => ({ has: () => true }) };
   const inter = (commandName, { user = 'U1', inVoice = true, opts = {} } = {}) => {
     const i = {
@@ -101,14 +103,17 @@ test('/play needs a voice channel; then joins, plays and queues', async () => {
   assert.equal(ytdlp.streams[0].opts.volume, 0.8);
   assert.match(text(await run('play', { opts: { song: 'song b' } })), /Added \*\*song b\*\*.*#1 in the queue/);
   await flush();
-  assert.match(sent[0].p.content, /Now playing:\*\* song a/);
+  const card = JSON.parse(sent[0].p.files[0].attachment);
+  assert.equal(card.title, 'song a');
+  assert.equal(card.volume, 80);
+  assert.equal(sent[0].p.components.length, 1, 'buttons under the picture');
   assert.match(text(await run('queue')), /Now:\*\* song a[\s\S]*1\.` song b/);
   assert.match(text(await run('skip')), /skipped \*\*song a\*\*/);
   assert.equal(ytdlp.streams[0].killed, true);
   assert.equal(ytdlp.streams[1].url, 'https://yt/song b');
   await flush();
   assert.equal(sent[0].deleted, true, 'the old "Now playing" message is removed');
-  assert.match(sent[1].p.content, /song b/);
+  assert.equal(JSON.parse(sent[1].p.files[0].attachment).title, 'song b');
   assert.match(text(await run('stop')), /stopped the music/);
   assert.equal(voice.joins[0].destroyed, true);
   assert.equal(music.queue.length, 0);

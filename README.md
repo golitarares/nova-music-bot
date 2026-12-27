@@ -19,7 +19,8 @@ Bot de muzică pentru Discord care rulează pe un telefon Android vechi (Termux)
 | `/volume percent:<1-200>` | schimbă volumul pe loc (100 = normal) |
 | `/repara` | doar proprietarul serverului: actualizează programul de muzică când melodiile nu mai merg |
 
-Butoanele de sub mesajul cu melodia: ⏯ pauză / pornire, ⏭ skip, ⏹ stop, 📜 coada.
+La fiecare melodie botul trimite un cartonaș „Now playing”: bannerul, iar dedesubt poza melodiei de pe YouTube, numele, durata, cine a cerut-o și volumul.
+Butoanele de sub cartonaș: ⏯ pauză / pornire, ⏭ skip, ⏹ stop, 📜 coada.
 Skip, pauză, stop și volumul le poate folosi doar cine e pe același canal de voce cu botul.
 
 ## Ce face
