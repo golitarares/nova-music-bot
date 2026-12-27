@@ -102,29 +102,33 @@ export class YtDlp {
     return this.updating;
   }
 
-  /** Text or link → songs [{ title, url, duration, live }]. A playlist link gives up to 200. */
+  /** Text or link → songs [{ title, url, duration, live, direct }]. A playlist link gives up to 200.
+   * A search or a single video comes back with its sound link (direct) already, so it starts without a second call. */
   async resolve(query) {
     const q = query.trim();
     if (/^https?:\/\/open\.spotify\.com\//i.test(q)) return this.#spotify(q);
-    const target = /^https?:\/\//i.test(q) ? q : `ytsearch1:${q}`;
-    const r = await this.#run(['-J', '--flat-playlist', '--no-playlist', '--playlist-end', String(MAX_PLAYLIST), target]);
-    if (r.code !== 0 && !r.out) return { tracks: [], error: lastError(r.err) || 'yt-dlp did not answer' };
-    let data;
-    try {
-      data = JSON.parse(r.out);
-    } catch {
-      return { tracks: [], error: lastError(r.err) || 'yt-dlp gave an answer I cannot read' };
-    }
+    const isLink = /^https?:\/\//i.test(q);
+    const target = isLink ? q : `ytsearch1:${q}`;
+    // Links: playlists are listed quickly (flat); a search is opened in full.
+    const r = await this.#run(['-J', '-f', 'bestaudio/best', '--no-playlist', '--playlist-end', String(MAX_PLAYLIST), ...(isLink ? ['--flat-playlist'] : []), target]);
+    const data = parse(r);
+    if (data.error) return { tracks: [], error: data.error };
     const items = data._type === 'playlist' ? (data.entries ?? []) : [data];
-    const tracks = items
-      .filter((e) => e && (e.webpage_url || e.url))
-      .map((e) => ({
-        title: e.title || e.webpage_url || e.url,
-        url: e.webpage_url || e.url,
-        duration: Number.isFinite(e.duration) ? Math.round(e.duration) : null,
-        live: e.is_live === true || e.live_status === 'is_live',
-      }));
-    return { tracks, error: tracks.length ? null : lastError(r.err), playlist: data._type === 'playlist' && target === q ? (data.title ?? 'playlist') : null };
+    const tracks = items.filter((e) => e && (e.webpage_url || e.url)).map(toTrack);
+    return { tracks, error: tracks.length ? null : lastError(r.err), playlist: data._type === 'playlist' && isLink ? (data.title ?? 'playlist') : null };
+  }
+
+  /** Gets the sound link of a song ahead of time (while the one before it plays). */
+  async prepare(track) {
+    if (fresh(track.direct) || track.noDirect) return track;
+    const data = parse(await this.#run(['-J', '-f', 'bestaudio/best', '--no-playlist', track.url]));
+    const e = data._type === 'playlist' ? data.entries?.[0] : data;
+    if (!e || data.error) return track;
+    const t = toTrack(e);
+    track.direct = t.direct;
+    track.duration ??= t.duration;
+    if (track.url.startsWith('ytsearch')) track.url = t.url; // Spotify songs: remember the YouTube video found
+    return track;
   }
 
   /** Spotify does not let others play its songs: the names are read from its page and played from YouTube. */
@@ -147,33 +151,75 @@ export class YtDlp {
     return { tracks, error: tracks.length ? null : 'the Spotify link has no songs', playlist: m[1].toLowerCase() === 'track' ? null : (entity.name ?? entity.title ?? 'Spotify') };
   }
 
-  /** Starts a song: yt-dlp downloads it, ffmpeg turns it into Ogg Opus for Discord. */
-  stream(url, { seek = 0, volume = 1 } = {}) {
-    const yt = this.spawn(this.python, [...this.#base(), '-f', 'bestaudio/best', '--no-playlist', '-q', '--no-part', '-o', '-', url]);
-    const ff = this.spawn(this.ffmpeg, [
-      '-loglevel', 'error', '-i', 'pipe:0',
-      ...(seek > 0 ? ['-ss', String(seek)] : []),
-      '-vn', '-af', `volume=${volume}`, '-ac', '2', '-ar', '48000', '-c:a', 'libopus', '-b:a', '128k', '-f', 'ogg', 'pipe:1',
-    ]);
-    let err = '';
-    yt.stderr.on('data', (d) => (err = (err + d).slice(-4000)));
-    ff.stderr.on('data', () => {});
-    for (const s of [yt.stdout, ff.stdin, ff.stdout]) s.on('error', () => {}); // a stopped song closes its pipes
-    yt.stdout.pipe(ff.stdin);
-    const done = new Promise((resolve) => {
-      yt.on('error', (e) => resolve({ code: -1, error: String(e?.message ?? e) }));
-      yt.on('close', (code) => resolve({ code: code ?? -1, error: code ? lastError(err) || `yt-dlp stopped (code ${code})` : null }));
-    });
+  /** Starts a song. With a sound link: ffmpeg alone, at once. Without: yt-dlp downloads it into ffmpeg.
+   * ffmpeg turns it into Ogg Opus for Discord. */
+  stream(track, { seek = 0, volume = 1 } = {}) {
+    const out = ['-vn', '-af', `volume=${volume}`, '-ac', '2', '-ar', '48000', '-c:a', 'libopus', '-b:a', '128k', '-f', 'ogg', 'pipe:1'];
+    const procs = [];
     const kill = () => {
-      for (const p of [yt, ff]) {
+      for (const p of procs) {
         try {
           p.kill('SIGKILL');
         } catch {}
       }
     };
-    return { audio: ff.stdout, done, kill };
+    if (fresh(track.direct) && !track.noDirect) {
+      const headers = Object.entries(track.direct.headers ?? {}).map(([k, v]) => `${k}: ${v}\r\n`).join('');
+      const ff = this.spawn(this.ffmpeg, [
+        '-loglevel', 'error', '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5',
+        ...(headers ? ['-headers', headers] : []),
+        ...(seek > 0 ? ['-ss', String(seek)] : []),
+        '-i', track.direct.url, ...out,
+      ]);
+      procs.push(ff);
+      let err = '';
+      ff.stderr.on('data', (d) => (err = (err + d).slice(-4000)));
+      ff.stdout.on('error', () => {});
+      const done = new Promise((resolve) => {
+        ff.on('error', (e) => resolve({ code: -1, error: String(e?.message ?? e) }));
+        ff.on('close', (code) => resolve({ code: code ?? -1, error: code === 0 ? null : lastError(err) || `ffmpeg stopped (code ${code})` }));
+      });
+      return { audio: ff.stdout, done, kill, direct: true };
+    }
+    const yt = this.spawn(this.python, [...this.#base(), '-f', 'bestaudio/best', '--no-playlist', '-q', '--no-part', '-o', '-', track.url]);
+    const ff = this.spawn(this.ffmpeg, ['-loglevel', 'error', '-i', 'pipe:0', ...(seek > 0 ? ['-ss', String(seek)] : []), ...out]);
+    procs.push(yt, ff);
+    let err = '';
+    yt.stderr.on('data', (d) => (err = (err + d).slice(-4000)));
+    ff.stderr.on('data', () => {});
+    for (const st of [yt.stdout, ff.stdin, ff.stdout]) st.on('error', () => {}); // a stopped song closes its pipes
+    yt.stdout.pipe(ff.stdin);
+    const done = new Promise((resolve) => {
+      yt.on('error', (e) => resolve({ code: -1, error: String(e?.message ?? e) }));
+      yt.on('close', (code) => resolve({ code: code ?? -1, error: code ? lastError(err) || `yt-dlp stopped (code ${code})` : null }));
+    });
+    return { audio: ff.stdout, done, kill, direct: false };
   }
+}
 
+const LINK_MS = 60 * 60_000; // YouTube sound links last ~6 hours; use them for 1
+const fresh = (d) => Boolean(d?.url && Date.now() - d.at < LINK_MS);
+
+function parse(r) {
+  if (r.code !== 0 && !r.out) return { error: lastError(r.err) || 'yt-dlp did not answer' };
+  try {
+    return JSON.parse(r.out);
+  } catch {
+    return { error: lastError(r.err) || 'yt-dlp gave an answer I cannot read' };
+  }
+}
+
+/** One yt-dlp entry → a song. A full entry has the sound link in url; a flat one only the page. */
+function toTrack(e) {
+  const page = e.webpage_url || e.url;
+  const playable = e.url && e.url !== page && /^(https?|m3u8|m3u8_native)$/.test(e.protocol ?? '');
+  return {
+    title: e.title || page,
+    url: page,
+    duration: Number.isFinite(e.duration) ? Math.round(e.duration) : null,
+    live: e.is_live === true || e.live_status === 'is_live',
+    direct: playable ? { url: e.url, headers: e.http_headers ?? {}, at: Date.now() } : null,
+  };
 }
 
 /** The last "ERROR:" line from yt-dlp, shortened for a Discord message. */

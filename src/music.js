@@ -212,10 +212,11 @@ export class Music {
     const tracks = found.tracks.map((t) => ({ ...t, by: i.user.id }));
     this.queue.push(...tracks);
     this.textChannel = i.channel ?? this.textChannel;
-    const wasPlaying = Boolean(this.current);
+    const wasPlaying = Boolean(this.current || this.loading);
     if (!this.connection || this.connection.joinConfig.channelId !== channel.id) this.#join(channel);
     clearTimeout(this.idleTimer);
     if (!wasPlaying) this.#next();
+    else this.#prefetch();
     const first = tracks[0];
     if (found.playlist) await i.editReply(`📃 Added **${tracks.length}** songs from **${clean(found.playlist)}**.`);
     else if (wasPlaying) await i.editReply(`➕ Added **${clean(first.title)}** \`${len(first)}\` · #${this.queue.length} in the queue.`);
@@ -264,7 +265,7 @@ export class Music {
     });
   }
 
-  #next() {
+  async #next() {
     this.current?.stream.kill();
     this.current = null;
     const track = this.queue.shift();
@@ -276,11 +277,29 @@ export class Music {
       return;
     }
     const id = ++this.playId;
-    const stream = this.ytdlp.stream(track.url, { seek: track.live ? 0 : (track.seek ?? 0), volume: this.volume / 100 });
+    if (track.preparing) {
+      // Its sound link is being fetched already: waiting for it is quicker than starting again.
+      this.loading = true;
+      await Promise.race([track.preparing, new Promise((r) => setTimeout(r, 15_000))]);
+      this.loading = false;
+      if (id !== this.playId || !this.connection) return;
+    }
+    const stream = this.ytdlp.stream(track, { seek: track.live ? 0 : (track.seek ?? 0), volume: this.volume / 100 });
     const resource = this.voice.createAudioResource(stream.audio, { inputType: this.voice.StreamType.OggOpus });
     this.current = { id, track, stream, resource, manual: false };
     this.player.play(resource);
     if (!track.seek) this.#post(track);
+    this.#prefetch();
+  }
+
+  /** While a song plays, the next one gets its sound link, so it starts in about a second. */
+  #prefetch() {
+    const next = this.queue[0];
+    if (!next || next.preparing || next.noDirect || !this.ytdlp.prepare) return;
+    next.preparing = this.ytdlp
+      .prepare(next)
+      .catch(() => {})
+      .finally(() => (next.preparing = null));
   }
 
   /** A song ended (or never started). */
@@ -291,6 +310,12 @@ export class Music {
       const played = cur.resource.playbackDuration ?? 0;
       const result = await Promise.race([cur.stream.done, new Promise((r) => setTimeout(() => r(null), 3_000))]);
       if (this.current !== cur) return;
+      if (result?.error && cur.stream.direct) {
+        // The saved sound link stopped working: go on through yt-dlp from the same second, without a message.
+        const at = (cur.track.seek ?? 0) + played / 1000;
+        this.queue.unshift({ ...cur.track, direct: null, noDirect: true, seek: played < 3_000 ? cur.track.seek : at });
+        return this.#next();
+      }
       if (played < 3_000 && result?.error) {
         cur.stream.kill();
         if (!cur.track.retried && this.#mayUpdate()) {
@@ -355,6 +380,7 @@ export class Music {
     const cur = this.current;
     this.current = null;
     this.playId++;
+    this.loading = false;
     cur?.stream.kill();
     this.player?.stop(true);
     this.connection?.destroy();

@@ -45,11 +45,12 @@ function fakeYtDlp(songs = {}) {
     async ensure() { return null; },
     async update() { y.updates++; y.lastUpdate = Date.now(); return { ok: true, changed: true, before: '1', after: '2', error: null }; },
     async resolve(q) { return songs[q] ?? { tracks: [{ title: q, url: `https://yt/${q}`, duration: 200, live: false }], error: null, playlist: null }; },
-    stream(url, opts) {
-      const s = { url, opts, killed: false, kill() { s.killed = true; } };
+    stream(track, opts) {
+      const url = track.url;
+      const s = { url, track, opts, killed: false, kill() { s.killed = true; } };
       s.done = y.failing.has(url) ? Promise.resolve({ code: 1, error: 'Sign in to confirm you are not a bot' }) : new Promise(() => {});
       y.streams.push(s);
-      return { audio: url, done: s.done, kill: () => s.kill() };
+      return { audio: url, done: s.done, kill: () => s.kill(), direct: Boolean(track.direct && !track.noDirect) };
     },
   };
   return y;
@@ -235,4 +236,40 @@ test('two servers: each has its own queue, voice and volume; voice events go to 
   assert.equal(hub.forGuild('B').connection, null, 'B was disconnected');
   assert.ok(hub.forGuild('A').connection, 'A keeps playing');
   hub.stop();
+});
+
+test('the next song gets its sound link while one plays; a dead link goes on through yt-dlp from the same second', async () => {
+  const { music, voice, ytdlp, run } = setup();
+  let release;
+  ytdlp.prepare = async (t) => {
+    await new Promise((r) => (release = r));
+    t.direct = { url: `direct:${t.url}`, at: Date.now() };
+    return t;
+  };
+  await run('play', { opts: { song: 'one' } });
+  await run('play', { opts: { song: 'two' } });
+  assert.ok(music.queue[0].preparing, 'song two is being prepared');
+  music.current.manual = true;
+  voice.player.stop(); // song one ends before song two is ready: wait for it
+  await flush();
+  assert.equal(ytdlp.streams.length, 1, 'not started twice');
+  assert.equal(music.loading, true);
+  release();
+  await flush();
+  await flush();
+  const s = ytdlp.streams.at(-1);
+  assert.equal(s.url, 'https://yt/two');
+  assert.equal(s.track.direct.url, 'direct:https://yt/two');
+  // the link dies after 50 seconds
+  music.current.resource.playbackDuration = 50_000;
+  s.done = Promise.resolve({ code: 1, error: 'HTTP 403' });
+  music.current.stream.done = s.done;
+  voice.player.stop();
+  await new Promise((r) => setTimeout(r, 10));
+  const again = ytdlp.streams.at(-1);
+  assert.equal(again.url, 'https://yt/two');
+  assert.equal(again.track.noDirect, true);
+  assert.equal(again.opts.seek, 50);
+  assert.equal(ytdlp.updates, 0, 'no update for a dead link');
+  music.leave();
 });
