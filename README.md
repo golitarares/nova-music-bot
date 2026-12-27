@@ -22,6 +22,7 @@ Skip, pauză, stop și volumul le poate folosi doar cine e pe același canal de 
 
 ## Ce face
 
+- Merge pe mai multe servere deodată; fiecare are coada, canalul și volumul lui.
 - Când începe următoarea melodie, mesajul vechi cu butoane se șterge. Botul iese după un minut dacă rămâne singur și după 5 minute fără melodii.
 - **Se repară singur:** botul ține `yt-dlp` (programul care ia melodiile) în `data/yt-dlp` și îl actualizează la pornire, în fiecare dimineață la 4 și imediat ce o melodie nu pornește (apoi o încearcă din nou). Când apare mesajul ❌, proprietarul serverului poate da `/repara`.
 - Spotify nu lasă alte programe să-i redea melodiile: botul citește numele melodiei și o redă de pe YouTube, ca toți boții de muzică.
@@ -67,7 +68,7 @@ cd ~/nova-music-bot && git pull && npm install && sh start.sh
 | Cheie | Ce face | Implicit |
 |---|---|---|
 | `token` | tokenul botului (pus de `npm run setup`) | — |
-| `guildId` | ID-ul serverului; gol = primul server pe care e botul | gol |
+| `guildId` | doar pe acest server; gol = pe toate serverele pe care e botul (fiecare cu coada și volumul lui) | gol |
 | `ownerId` | cine poate folosi `/repara`; gol = proprietarul serverului | gol |
 | `volume` | volumul la pornire, 1-200 | `80` |
 

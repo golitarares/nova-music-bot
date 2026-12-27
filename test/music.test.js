@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { Music, duration } from '../src/music.js';
+import { Music, MusicHub, duration } from '../src/music.js';
 import { lastError } from '../src/ytdlp.js';
 
 function fakeVoice() {
@@ -202,3 +202,37 @@ test('helpers: durations and yt-dlp error lines', () => {
   assert.equal(lastError('[youtube] abc: x\nERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm you’re not a bot'), 'Sign in to confirm you’re not a bot');
 });
 
+
+test('two servers: each has its own queue, voice and volume; voice events go to the right one', async () => {
+  const voice = fakeVoice();
+  const ytdlp = fakeYtDlp();
+  const client = Object.assign(new EventEmitter(), { user: { id: 'BOT' } });
+  const hub = new MusicHub(client, {}, ytdlp, { voice, log: () => {} });
+  await hub.start(); // yt-dlp ready, voice events listened to
+  const ask = async (guild, commandName, opts = {}) => {
+    const vc = { id: `VC-${guild}`, guild: { id: guild, voiceAdapterCreator: () => {} }, permissionsFor: () => ({ has: () => true }) };
+    const i = {
+      commandName, user: { id: 'U' }, member: { voice: { channel: vc, channelId: vc.id } }, guild: { ownerId: 'O', members: { me: {} } },
+      channel: { send: async () => ({ delete: async () => {}, edit: async () => {} }) },
+      options: { getString: () => opts.song, getInteger: () => opts.percent },
+      replies: [], reply: async (p) => i.replies.push(p), deferReply: async () => {}, editReply: async (p) => i.replies.push(p),
+    };
+    await hub.forGuild(guild).command(i);
+    return i.replies.at(-1);
+  };
+  // the fake library keeps one connection; give each server its own
+  voice.joinVoiceChannel = (cfg) => Object.assign(new EventEmitter(), { joinConfig: cfg, destroyed: false, subscribe() {}, destroy() { this.destroyed = true; } });
+  await ask('A', 'play', { song: 'a1' });
+  await ask('B', 'play', { song: 'b1' });
+  await ask('A', 'play', { song: 'a2' });
+  await ask('B', 'volume', { percent: 30 });
+  assert.equal(hub.forGuild('A').current.track.title, 'a1');
+  assert.equal(hub.forGuild('A').queue.length, 1);
+  assert.equal(hub.forGuild('B').current.track.title, 'b1');
+  assert.equal(hub.forGuild('B').volume, 30);
+  assert.equal(hub.forGuild('A').volume, 80);
+  hub.client.emit('voiceStateUpdate', { channelId: 'VC-B' }, { id: 'BOT', channelId: null, guild: { id: 'B' } });
+  assert.equal(hub.forGuild('B').connection, null, 'B was disconnected');
+  assert.ok(hub.forGuild('A').connection, 'A keeps playing');
+  hub.stop();
+});

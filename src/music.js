@@ -43,34 +43,35 @@ const clean = (s, max = 80) => {
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 };
 
-export class Music {
-  constructor(client, config, ytdlp, { voice = discordVoice, log = console.log, now = () => new Date() } = {}) {
+/** What all servers share: yt-dlp, its updates and the voice events. One Music per server. */
+export class MusicHub {
+  constructor(client, config, ytdlp, opts = {}) {
     this.client = client;
     this.config = config;
     this.ytdlp = ytdlp;
-    this.voice = voice;
-    this.log = log;
-    this.now = now;
-    this.queue = [];
-    this.current = null; // { track, stream, resource }
-    this.connection = null;
-    this.player = null;
-    this.textChannel = null;
-    this.nowMessage = null;
-    this.volume = Math.min(200, Math.max(1, Number(config.volume) || 80));
+    this.opts = opts;
+    this.log = opts.log ?? console.log;
+    this.now = opts.now ?? (() => new Date());
+    this.players = new Map(); // guildId -> Music
     this.problem = 'the music player is still starting, try again in a minute';
-    this.playId = 0;
-    this.aloneTimer = null;
-    this.idleTimer = null;
     this.updatedDay = null;
     this.timer = null;
+  }
+
+  forGuild(guildId) {
+    let m = this.players.get(guildId);
+    if (!m) {
+      m = new Music(this.client, this.config, this.ytdlp, { ...this.opts, hub: this });
+      this.players.set(guildId, m);
+    }
+    return m;
   }
 
   /** Gets yt-dlp ready and updates it now and every morning. */
   async start() {
     this.client.on(Events.VoiceStateUpdate, (oldState, newState) => {
       try {
-        this.onVoiceState(oldState, newState);
+        this.players.get(newState.guild?.id)?.onVoiceState(oldState, newState);
       } catch (err) {
         this.log('Eroare la muzică (voce):', err?.message ?? err);
       }
@@ -82,13 +83,24 @@ export class Music {
     }
     if (this.problem) return this.log('Muzica nu merge:', this.problem);
     this.log('Muzica e gata.');
-    this.timer = setInterval(() => this.dailyUpdate(), 10 * 60_000);
+    this.startTimer();
     await this.autoUpdate('la pornire');
+  }
+
+  startTimer() {
+    this.timer ??= setInterval(() => this.dailyUpdate(), 10 * 60_000);
+    this.timer.unref?.();
   }
 
   stop() {
     clearInterval(this.timer);
-    this.leave();
+    this.timer = null;
+    for (const m of this.players.values()) m.leave();
+  }
+
+  leave(guildId) {
+    this.players.get(guildId)?.leave();
+    this.players.delete(guildId);
   }
 
   async dailyUpdate() {
@@ -104,6 +116,39 @@ export class Music {
     if (r.changed) this.log(`Muzica: yt-dlp actualizat (${why}): ${r.before} → ${r.after}.`);
     else if (!r.ok) this.log(`Muzica: actualizarea ${why} nu a mers:`, r.error);
     return r;
+  }
+}
+
+export class Music {
+  constructor(client, config, ytdlp, { voice = discordVoice, log = console.log, now = () => new Date(), hub = null } = {}) {
+    this.client = client;
+    this.config = config;
+    this.ytdlp = ytdlp;
+    this.voice = voice;
+    this.log = log;
+    this.hub = hub ?? new MusicHub(client, config, ytdlp, { voice, log, now });
+    this.queue = [];
+    this.current = null; // { track, stream, resource }
+    this.connection = null;
+    this.player = null;
+    this.textChannel = null;
+    this.nowMessage = null;
+    this.volume = Math.min(200, Math.max(1, Number(config.volume) || 80));
+    this.playId = 0;
+    this.aloneTimer = null;
+    this.idleTimer = null;
+  }
+
+  get problem() {
+    return this.hub.problem;
+  }
+
+  set problem(v) {
+    this.hub.problem = v;
+  }
+
+  autoUpdate(why) {
+    return this.hub.autoUpdate(why);
   }
 
   // ---------- commands ----------
@@ -186,7 +231,7 @@ export class Music {
       this.problem = await this.ytdlp.ensure().catch((err) => `could not download the music player (${err?.message ?? err})`);
       if (this.problem) return i.editReply(`❌ ${this.problem}.`);
       this.log('Muzica e gata.');
-      this.timer ??= setInterval(() => this.dailyUpdate(), 10 * 60_000);
+      this.hub.startTimer();
     }
     const r = await this.autoUpdate('cerută cu /repara');
     if (!r.ok) return i.editReply(`❌ The update did not work: ${clean(r.error, 300)}\nTry again in a few minutes.`);

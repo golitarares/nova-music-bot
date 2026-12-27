@@ -3,7 +3,7 @@ import { Client, Events, GatewayIntentBits, MessageFlags } from 'discord.js';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { DEFAULTS, log } from './src/config.js';
-import { MUSIC_COMMANDS, MUSIC_NAMES, Music } from './src/music.js';
+import { MUSIC_COMMANDS, MUSIC_NAMES, MusicHub } from './src/music.js';
 import { YtDlp } from './src/ytdlp.js';
 
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
@@ -68,34 +68,32 @@ lockOrExit();
 // Music needs no privileged intents: no switch to turn on in the Developer Portal.
 const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates] });
 const ytdlp = new YtDlp(here('./data/yt-dlp'), { python: config.python, ffmpeg: config.ffmpeg });
-const music = new Music(client, config, ytdlp, { log });
-let guild = null;
+const music = new MusicHub(client, config, ytdlp, { log });
+// Works on every server it is on (or only on guildId, if set); each server has its own queue and volume.
+const allowed = (id) => !config.guildId || id === config.guildId;
 
-async function useGuild(g) {
-  if (guild || (config.guildId && g.id !== config.guildId)) return;
-  guild = g;
+async function setUp(g) {
+  if (!allowed(g.id)) return;
   log(`Server: ${g.name}`);
-  await g.commands.set(MUSIC_COMMANDS.map((c) => c.toJSON())).catch((err) => log('Nu pot pune comenzile:', err.message));
+  await g.commands.set(MUSIC_COMMANDS.map((c) => c.toJSON())).catch((err) => log(`Nu pot pune comenzile pe ${g.name}:`, err.message));
 }
 
 client.once(Events.ClientReady, async () => {
   log(`Conectat ca ${client.user.tag}.`);
-  const g = config.guildId ? await client.guilds.fetch(config.guildId).catch(() => null) : client.guilds.cache.first();
-  if (g) await useGuild(g);
-  else log('Botul nu e pe niciun server încă. Invită-l cu linkul din  npm run invite');
+  if (!client.guilds.cache.size) log('Botul nu e pe niciun server încă. Invită-l cu linkul din  npm run invite');
+  for (const g of client.guilds.cache.values()) await setUp(g);
 });
-client.on(Events.GuildCreate, (g) => useGuild(g));
+client.on(Events.GuildCreate, (g) => client.isReady() && setUp(g));
 client.on(Events.GuildDelete, (g) => {
-  if (guild?.id !== g.id || !g.available) return;
-  log('Botul a fost scos de pe server.');
-  music.leave();
-  guild = null;
+  if (!g.available) return;
+  log(`Botul a fost scos de pe serverul ${g.name ?? g.id}.`);
+  music.leave(g.id);
 });
 client.on(Events.InteractionCreate, async (i) => {
-  if (!guild || i.guildId !== guild.id) return;
+  if (!i.guildId || !allowed(i.guildId)) return;
   try {
-    if (i.isChatInputCommand() && MUSIC_NAMES.has(i.commandName)) await music.command(i);
-    else if (i.isButton() && i.customId.startsWith('mu:')) await music.button(i);
+    if (i.isChatInputCommand() && MUSIC_NAMES.has(i.commandName)) await music.forGuild(i.guildId).command(i);
+    else if (i.isButton() && i.customId.startsWith('mu:')) await music.forGuild(i.guildId).button(i);
   } catch (err) {
     log('Eroare la răspuns:', err.message);
     const reply = { content: 'Something went wrong, please try again.', flags: MessageFlags.Ephemeral };
