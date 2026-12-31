@@ -53,11 +53,11 @@ while (!token) {
     if (answer === null) process.exit(1);
   }
 }
-const guildId = ((await ask(`ID-ul serverului (Enter = ${current.guildId || 'primul server pe care e botul'}): `)) ?? '').trim() || current.guildId;
+const guildId = ((await ask(`ID-ul serverului (Enter = ${current.guildId || 'toate serverele pe care e botul'}): `)) ?? '').trim() || current.guildId;
 rl.close();
 
 if (guildId && !/^\d{17,20}$/.test(guildId)) {
-  console.log('ID-ul serverului e un număr lung (17-20 cifre). Îl las gol; botul folosește primul server.');
+  console.log('ID-ul serverului e un număr lung (17-20 cifre). Îl las gol; botul merge pe toate serverele.');
 }
 const config = { ...current, token, guildId: /^\d{17,20}$/.test(guildId) ? guildId : '' };
 writeFileSync(`${file}.tmp`, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
