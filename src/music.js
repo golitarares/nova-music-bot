@@ -116,6 +116,10 @@ export class MusicHub {
     this.log('Muzica e gata.');
     this.startTimer();
     await this.autoUpdate('la pornire');
+    // How long yt-dlp alone needs to start on this phone (to see where the wait at /play comes from).
+    const t0 = Date.now();
+    await this.ytdlp.version().catch(() => null);
+    this.log(`yt-dlp pornește în ${((Date.now() - t0) / 1000).toFixed(1)} s.`);
   }
 
   startTimer() {
@@ -235,7 +239,9 @@ export class Music {
     }
     await i.deferReply();
     const query = i.options.getString('song', true);
+    const t0 = Date.now();
     let found = await this.ytdlp.resolve(query);
+    this.log(`Căutare „${clean(query, 60)}”: ${((Date.now() - t0) / 1000).toFixed(1)} s.`);
     if (!found.tracks.length && this.#mayUpdate()) {
       // Nothing found can mean YouTube changed something: update and look once more.
       await this.autoUpdate('după o căutare eșuată');
