@@ -8,13 +8,13 @@ import { lastError } from '../src/ytdlp.js';
 function fakeVoice() {
   const v = {
     AudioPlayerStatus: { Idle: 'idle', Playing: 'playing', Paused: 'paused' },
-    VoiceConnectionStatus: { Disconnected: 'disconnected', Signalling: 'signalling', Connecting: 'connecting' },
+    VoiceConnectionStatus: { Disconnected: 'disconnected', Signalling: 'signalling', Connecting: 'connecting', Ready: 'ready' },
     StreamType: { OggOpus: 'ogg/opus' },
     joins: [],
     joinVoiceChannel(cfg) {
       const open = v.joins.find((c) => !c.destroyed);
       if (open) return Object.assign(open, { joinConfig: cfg }); // like the real library: moves the same connection
-      const conn = Object.assign(new EventEmitter(), { joinConfig: cfg, destroyed: false, subscribe() {}, destroy() { conn.destroyed = true; } });
+      const conn = Object.assign(new EventEmitter(), { joinConfig: cfg, destroyed: false, subscribe() {}, rejoins: 0, rejoin() { conn.rejoins++; }, destroy() { conn.destroyed = true; } });
       v.joins.push(conn);
       return conn;
     },
@@ -304,4 +304,50 @@ test('text answers are deleted 10 minutes after the bot left; the song pictures 
   t.mock.timers.tick(61_000);
   assert.deepEqual(deleted.sort(), ['e1', 'r2', 'r3']);
   assert.ok(sent.every((m) => !m.deleted), 'pictures are not deleted');
+});
+
+test('a short drop of the voice connection: joins again and keeps the queue', async () => {
+  const { music, voice, run } = setup();
+  await run('play', { opts: { song: 'a' } });
+  await run('play', { opts: { song: 'b' } });
+  await flush();
+  const conn = voice.joins[0];
+  let calls = 0;
+  // first the quick "moved?" check fails, then the first rejoin fails, the second works
+  voice.entersState = async (_c, state) => {
+    calls++;
+    if (state !== 'ready' || calls <= 3) throw new Error('timeout');
+  };
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...rest) => (ms >= 5_000 && ms <= 20_000 ? realSetTimeout(fn, 0, ...rest) : realSetTimeout(fn, ms, ...rest));
+  try {
+    conn.emit('disconnected');
+    for (let n = 0; n < 20; n++) await new Promise((r) => realSetTimeout(r, 1));
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
+  assert.equal(conn.rejoins, 2);
+  assert.equal(conn.destroyed, false, 'still in the channel');
+  assert.equal(music.current?.track.title, 'a');
+  assert.equal(music.queue.length, 1, 'the queue is kept');
+  music.leave();
+});
+
+test('the voice connection does not come back: leaves after the retries', async () => {
+  const { music, voice, run } = setup();
+  await run('play', { opts: { song: 'a' } });
+  await flush();
+  const conn = voice.joins[0];
+  voice.entersState = async () => { throw new Error('timeout'); };
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...rest) => (ms >= 5_000 && ms <= 20_000 ? realSetTimeout(fn, 0, ...rest) : realSetTimeout(fn, ms, ...rest));
+  try {
+    conn.emit('disconnected');
+    for (let n = 0; n < 40; n++) await new Promise((r) => realSetTimeout(r, 1));
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+  }
+  assert.equal(conn.rejoins, 4);
+  assert.equal(conn.destroyed, true);
+  assert.equal(music.current, null);
 });

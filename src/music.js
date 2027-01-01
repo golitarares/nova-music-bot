@@ -7,6 +7,7 @@ import { ActionRowBuilder, ButtonBuilder, ButtonStyle, Events, MessageFlags, Per
 
 const ALONE_MS = 60_000; // leave a minute after everyone left the channel
 const IDLE_MS = 5 * 60_000; // leave 5 minutes after the queue ended
+const RECONNECT_TRIES = 4; // about a minute and a half of retries after the voice connection drops
 const CLEAN_MS = 10 * 60_000; // text messages go 10 minutes after the bot left the voice channel
 const RETRY_UPDATE_MS = 30 * 60_000; // a failed song updates yt-dlp at most every 30 minutes
 const UPDATE_HOUR = 4; // daily update at 4 in the morning (phone time)
@@ -296,7 +297,23 @@ export class Music {
         // Moved to another channel: Discord reconnects by itself within a few seconds.
         await Promise.race([v.entersState(conn, v.VoiceConnectionStatus.Signalling, 5_000), v.entersState(conn, v.VoiceConnectionStatus.Connecting, 5_000)]);
       } catch {
-        if (this.connection === conn) this.leave();
+        // A short internet drop (common on a phone): try to join again a few times before giving up.
+        // The music pauses by itself meanwhile and goes on when the connection is back.
+        for (let n = 1; n <= RECONNECT_TRIES && this.connection === conn; n++) {
+          this.log(`Am pierdut legătura cu canalul de voce, reîncerc (${n}/${RECONNECT_TRIES})...`);
+          try {
+            conn.rejoin();
+            await v.entersState(conn, v.VoiceConnectionStatus.Ready, 20_000);
+            this.log('Legătura cu canalul de voce a revenit.');
+            return;
+          } catch {
+            await new Promise((r) => setTimeout(r, 5_000 * n));
+          }
+        }
+        if (this.connection === conn) {
+          this.log('Nu m-am putut reconecta la canalul de voce; ies.');
+          this.leave();
+        }
       }
     });
   }
