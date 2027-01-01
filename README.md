@@ -94,3 +94,13 @@ npm install && npm test
 ```
 
 Node 22.13+, discord.js 14, @discordjs/voice; `yt-dlp` (Python) și `ffmpeg` pentru sunet.
+
+## Pe un PC sau laptop cu Windows
+
+1. Instalează, în PowerShell: `winget install OpenJS.NodeJS.LTS Python.Python.3.12 Gyan.FFmpeg Git.Git`, apoi închide și redeschide PowerShell.
+2. `cd $HOME; git clone https://github.com/golitarares/nova-music-bot; cd nova-music-bot; npm install; npm run setup`
+3. Pornește-l cu dublu-click pe `start.bat` (fereastra trebuie să rămână deschisă).
+4. Ca să pornească singur cu Windows: Win+R → `shell:startup` → pune acolo o scurtătură spre `start.bat`.
+5. Setări → Sistem → Alimentare: la priză, „Stare de repaus” = **Niciodată**; capacul închis = **Nu face nimic**.
+
+Botul trebuie să ruleze într-un singur loc: oprește-l pe telefon înainte să-l pornești pe PC.
