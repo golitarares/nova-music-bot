@@ -118,7 +118,7 @@ export class MusicHub {
     await this.autoUpdate('la pornire');
     // How long yt-dlp alone needs to start on this phone (to see where the wait at /play comes from).
     const t0 = Date.now();
-    await this.ytdlp.version().catch(() => null);
+    await Promise.resolve(this.ytdlp.version?.()).catch(() => null);
     this.log(`yt-dlp pornește în ${((Date.now() - t0) / 1000).toFixed(1)} s.`);
   }
 

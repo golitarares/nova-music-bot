@@ -43,6 +43,7 @@ function fakeYtDlp(songs = {}) {
     streams: [],
     failing: new Set(),
     async ensure() { return null; },
+    async version() { return '1'; },
     async update() { y.updates++; y.lastUpdate = Date.now(); return { ok: true, changed: true, before: '1', after: '2', error: null }; },
     async resolve(q) { return songs[q] ?? { tracks: [{ title: q, url: `https://yt/${q}`, duration: 200, live: false }], error: null, playlist: null }; },
     stream(track, opts) {
